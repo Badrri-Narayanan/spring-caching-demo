@@ -1,5 +1,6 @@
 package com.location.map.entity;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import lombok.AllArgsConstructor;
@@ -15,5 +16,6 @@ public class City {
     private String code;
     private String name;
     private String countryCode;
-    private boolean isCapital;
+    @Column(name = "is_capital")
+    private boolean capital;
 }
