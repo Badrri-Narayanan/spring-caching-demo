@@ -1,20 +1,23 @@
 package com.location.map.service;
 
 import com.location.map.entity.City;
+import com.location.map.exception.NotFoundException;
 import com.location.map.repository.CityRepository;
 import java.util.List;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 @Slf4j
 public class CityService {
 
+    /** Expires after {@code app.cache.ttl.cities}. */
     public static final String CITIES_CACHE = "cities";
-    private CityRepository cityRepository;
+
+    private final CityRepository cityRepository;
 
     public List<City> getAllCities() {
         return cityRepository.findAll();
@@ -28,6 +31,7 @@ public class CityService {
 
     public City getCapitalCityByCountryCode(String countryCode) {
         log.info("Fetching capital city by country code: {} using DB", countryCode);
-        return cityRepository.findCityByCountryCodeAndIsCapitalIsTrue(countryCode).orElse(null);
+        return cityRepository.findByCountryCodeAndCapitalIsTrue(countryCode)
+                .orElseThrow(() -> new NotFoundException("Capital city for country " + countryCode + " not found"));
     }
 }

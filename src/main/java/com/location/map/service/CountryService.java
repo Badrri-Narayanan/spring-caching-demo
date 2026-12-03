@@ -1,68 +1,72 @@
 package com.location.map.service;
 
-import static com.location.map.utils.CachingUtils.longOperation;
-
 import com.location.map.entity.City;
 import com.location.map.entity.Country;
-import com.location.map.exception.CountryNotFoundException;
+import com.location.map.exception.NotFoundException;
 import com.location.map.repository.CountryRepository;
-import java.util.ArrayList;
+import com.location.map.utils.SimulatedLatency;
 import java.util.List;
-import java.util.Optional;
-import lombok.AllArgsConstructor;
+import java.util.Map;
+import java.util.concurrent.ConcurrentSkipListMap;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.cache.annotation.CachePut;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 @Slf4j
 public class CountryService {
-    private CountryRepository countryRepository;
-    private CityService cityService;
-    private List<Country> countriesVisited = new ArrayList<>();
+
+    public static final String COUNTRIES_VISITED_CACHE = "countries-visited";
+
+    private final CountryRepository countryRepository;
+    private final CityService cityService;
+    private final SimulatedLatency simulatedLatency;
+
+    /** Visited countries keyed by code: thread-safe, no duplicates, and listed in a stable order. */
+    private final Map<String, Country> countriesVisited = new ConcurrentSkipListMap<>();
 
     @Cacheable("all-countries")
     public List<Country> getAllCountries() {
         log.info("Fetching all countries using DB");
-        longOperation();
+        simulatedLatency.pause();
         return countryRepository.findAll();
     }
 
+    /** Cached for every country except the US, to show {@code unless}, which is evaluated on the result. */
     @Cacheable(value = "country", unless = "#result.code == 'US'")
     public Country getCountryByCode(String countryCode) {
         log.info("Fetching country by code: {} using DB", countryCode);
-
-        Optional<Country> country = countryRepository.findById(countryCode);
-        validateCountry(countryCode, country);
-
-        return country.orElse(null);
+        return findCountry(countryCode);
     }
 
-    @Cacheable(value="addresses", condition="#countryCode=='IN'")
+    /** Cached for India only, to show {@code condition}, which is evaluated on the arguments before the call. */
+    @Cacheable(value = "addresses", condition = "#countryCode == 'IN'")
     public City getCapitalCity(String countryCode) {
         return cityService.getCapitalCityByCountryCode(countryCode);
     }
 
-    @CachePut(value="countries-visited")
+    /**
+     * Records a visit and evicts the cached visited list, so the next read rebuilds it. {@code @CachePut} would
+     * not work here: it would store this method's return value under this method's key, not refresh the list.
+     */
+    @CacheEvict(value = COUNTRIES_VISITED_CACHE, allEntries = true)
     public String visitCountry(String countryCode) {
-        Optional<Country> country = countryRepository.findById(countryCode);
-
-        validateCountry(countryCode, country);
-
-        countriesVisited.add(country.orElse(null));
-        return "Visited " + country.get().getName() + " successfully";
+        Country country = findCountry(countryCode);
+        countriesVisited.putIfAbsent(country.getCode(), country);
+        return "Visited " + country.getName() + " successfully";
     }
 
-    @Cacheable("countries-visited")
+    @Cacheable(COUNTRIES_VISITED_CACHE)
     public List<Country> countriesVisited() {
-        longOperation();
-        return countriesVisited;
+        simulatedLatency.pause();
+        return List.copyOf(countriesVisited.values());
     }
 
-    private static void validateCountry(final String countryCode, final Optional<Country> country) {
-        if(country.isEmpty())
-            throw new CountryNotFoundException("Country with code " + countryCode + " not found");
+    private Country findCountry(String countryCode) {
+        return countryRepository.findById(countryCode)
+                .orElseThrow(() -> new NotFoundException("Country with code " + countryCode + " not found"));
     }
 }
